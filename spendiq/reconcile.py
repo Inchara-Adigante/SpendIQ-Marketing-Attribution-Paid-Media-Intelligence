@@ -51,7 +51,7 @@ def reconcile(kpis: pd.DataFrame, experiments: pd.DataFrame, truth: pd.DataFrame
         r["true_in_exp_ci"] = (t >= r.exp_ci_low) & (t <= r.exp_ci_high)
         r["exp_error_pct"] = r.exp_incremental_conversions / t - 1
         r["lt_overcredit_vs_truth_x"] = r.conv_last_touch / t
-    return r.reset_index()
+    return r.sort_index().reset_index()  # deterministic channel order
 
 
 def score_methods(recon: pd.DataFrame) -> pd.DataFrame:
@@ -124,10 +124,14 @@ def optimize_budget(recon: pd.DataFrame, elasticity: pd.Series, n_weeks: float,
     def revenue(x):
         return float(np.sum(y0 * (x / x0) ** b) * value_per_conversion)
 
-    res = minimize(lambda x: -revenue(x), x0, method="SLSQP",
-                   bounds=[(xi * (1 - max_shift), xi * (1 + max_shift)) for xi in x0],
-                   constraints=[{"type": "eq", "fun": lambda x: x.sum() - budget}])
-    x1 = res.x
+    # Solve in well-scaled units: w = x / x0 (1.0 = today's spend), objective relative to
+    # today's revenue. With a tight tolerance the optimum is reproducible run to run.
+    rev0 = revenue(x0)
+    res = minimize(lambda w: -revenue(w * x0) / rev0, np.ones(len(x0)), method="SLSQP",
+                   bounds=[(1 - max_shift, 1 + max_shift)] * len(x0),
+                   constraints=[{"type": "eq", "fun": lambda w: (w * x0).sum() / budget - 1}],
+                   options={"ftol": 1e-12, "maxiter": 1000})
+    x1 = res.x * x0
     y1 = y0 * (x1 / x0) ** b
     marginal = lambda x: b * y0 * (x / x0) ** (b - 1) / x0 * value_per_conversion  # noqa: E731
     out = pd.DataFrame(dict(
@@ -137,6 +141,11 @@ def optimize_budget(recon: pd.DataFrame, elasticity: pd.Series, n_weeks: float,
         current_weekly_incr_conversions=y0, recommended_weekly_incr_conversions=y1,
         current_marginal_iroas=marginal(x0), recommended_marginal_iroas=marginal(x1),
     ))
+    # report at business precision: SLSQP's last digits vary with thread scheduling
+    money = [c for c in out.columns if c.endswith("_spend")]
+    out[money] = out[money].round(2)
+    rest = [c for c in out.columns if c not in money and c != "channel"]
+    out[rest] = out[rest].round(4)
     out.attrs.update(
         converged=bool(res.success), weekly_budget=budget,
         current_weekly_incr_revenue=revenue(x0), recommended_weekly_incr_revenue=revenue(x1),
@@ -177,4 +186,7 @@ def compare_plans(recon: pd.DataFrame, elasticity: pd.Series, n_weeks: float,
         rows.append(dict(plan=f"{name}_guided", weekly_incr_revenue=score(x), **dict(zip(r.index, x))))
     out = pd.DataFrame(rows)
     out["vs_current_pct"] = out.weekly_incr_revenue / out.weekly_incr_revenue.iloc[0] - 1
+    num = out.select_dtypes("number").columns
+    out[num] = out[num].round(2)
+    out["vs_current_pct"] = (out.weekly_incr_revenue / out.weekly_incr_revenue.iloc[0] - 1).round(4)
     return out

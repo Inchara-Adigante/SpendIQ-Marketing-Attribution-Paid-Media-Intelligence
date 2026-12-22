@@ -27,11 +27,26 @@ BLUE, ORANGE, AQUA, YELLOW = "#257de0", "#f47230", "#00b894", "#f2a600"
 INK, INK_2, GRID = "#191919", "#666666", "#e6e6e6"
 
 
+def stable_csv(df: pd.DataFrame, path) -> None:
+    """Write a CSV that is byte-identical across reruns: rows sorted, floats rounded.
+
+    DuckDB aggregates in parallel, so row order and the last float digits can vary
+    from run to run; without this, every rerun would show spurious diffs in git.
+    """
+    out = df.copy()
+    floats = out.select_dtypes("float").columns
+    out[floats] = out[floats].round(6)
+    keys = [c for c in out.columns if c not in floats]
+    if keys:
+        out = out.sort_values(keys, kind="stable")
+    out.to_csv(path, index=False)
+
+
 def export_tableau(wh) -> None:
     C.TABLEAU_DIR.mkdir(parents=True, exist_ok=True)
     for t in TABLEAU_TABLES:
-        wh.table(t).to_csv(C.TABLEAU_DIR / f"{t}.csv", index=False)
-    pd.read_csv(C.OUTPUT_DIR / "experiment_results.csv").to_csv(C.TABLEAU_DIR / "experiment_results.csv", index=False)
+        stable_csv(wh.table(t), C.TABLEAU_DIR / f"{t}.csv")
+    stable_csv(pd.read_csv(C.OUTPUT_DIR / "experiment_results.csv"), C.TABLEAU_DIR / "experiment_results.csv")
 
 
 def _style(ax, title: str, subtitle: str | None = None) -> None:

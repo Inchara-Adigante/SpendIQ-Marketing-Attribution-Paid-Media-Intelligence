@@ -43,13 +43,16 @@ def to_duckdb(sql: str) -> str:
 
 
 class Warehouse:
-    def __init__(self, backend: str | None = None):
+    def __init__(self, backend: str | None = None, duckdb_path: str | None = None):
+        """duckdb_path: override the DuckDB file; ':memory:' for a throwaway in-memory warehouse."""
         self.backend = (backend or os.getenv("SPENDIQ_BACKEND", "duckdb")).lower()
         if self.backend == "duckdb":
             import duckdb
 
-            C.DATA_DIR.mkdir(parents=True, exist_ok=True)
-            self.con = duckdb.connect(str(C.DUCKDB_PATH))
+            if duckdb_path is None:
+                C.DATA_DIR.mkdir(parents=True, exist_ok=True)
+                duckdb_path = str(C.DUCKDB_PATH)
+            self.con = duckdb.connect(duckdb_path)
         elif self.backend == "snowflake":
             import snowflake.connector  # pip install snowflake-connector-python[pandas]
 
@@ -89,6 +92,11 @@ class Warehouse:
                 elif col in ("date", "first_seen_date"):
                     df[col] = pd.to_datetime(df[col]).dt.date
             self.load_df(t, df)
+
+    def load_tables(self, tables: dict[str, pd.DataFrame]) -> None:
+        """Load in-memory DataFrames (e.g. straight from generate_data.generate())."""
+        for name, df in tables.items():
+            self.load_df(name, df)
 
     def execute(self, sql: str) -> None:
         if self.backend == "duckdb":

@@ -7,7 +7,7 @@
 Steps
   1. generate synthetic media + experiment data           (generate_data.py)
   2. load raw tables into the warehouse                     (warehouse.py)
-  3. staging + rule-based attribution in SQL                (sql/01, sql/10)
+  3. staging, data quality gate, rule-based attribution     (sql/01, sql/40, sql/10)
   4. Markov-chain data-driven attribution in Python         (markov.py) -> loaded back to warehouse
   5. channel KPI marts: CAC, ROAS, CVR, customer value      (sql/20, sql/30)
   6. incrementality experiments with SciPy                  (experiments.py)
@@ -26,6 +26,7 @@ from . import config as C
 from .experiments import run_all
 from .markov import markov_attribution
 from .reconcile import compare_plans, fit_elasticities, optimize_budget, reconcile, score_methods
+from .export import stable_csv
 from .warehouse import Warehouse
 
 
@@ -41,8 +42,10 @@ def run(skip_generate: bool = False, use_ai: bool = True) -> dict:
     wh = Warehouse()
     wh.load_raw()
 
-    print("[3/9] SQL staging + rule-based attribution")
+    print("[3/9] SQL staging, data quality gate, rule-based attribution")
     wh.run_file(C.SQL_DIR / "01_staging.sql")
+    from .data_quality import run_checks
+    run_checks(wh)  # raises DataQualityError if any error-severity check fails
     wh.run_file(C.SQL_DIR / "10_attribution_models.sql")
 
     print("[4/9] Markov-chain attribution")
@@ -70,11 +73,13 @@ def run(skip_generate: bool = False, use_ai: bool = True) -> dict:
 
     print("[7/9] reconciliation + budget optimization")
     truth = wh.table("ground_truth_incrementality")
-    aov, value_180d = float(conv.revenue.mean()), float(value.revenue_180d.mean())
-    recon = reconcile(kpis, experiments, truth, aov=aov, value_180d_per_customer=value_180d)
+    aov, value_180d = round(float(conv.revenue.mean()), 6), round(float(value.revenue_180d.mean()), 6)
+    # round inputs: parallel float sums vary in the ~1e-10 digits, and the optimizer's flat
+    # optimum would otherwise turn that noise into run-to-run differences
+    recon = reconcile(kpis, experiments, truth, aov=aov, value_180d_per_customer=value_180d).round(6)
     scores = score_methods(recon)
     weekly = wh.table("mart_channel_weekly")
-    elast = fit_elasticities(weekly)
+    elast = fit_elasticities(weekly).round(6)
     n_weeks = (pd.Timestamp(C.END_DATE) - pd.Timestamp(C.START_DATE)).days / 7 + 1 / 7
     budget = optimize_budget(recon, elast.elasticity, n_weeks, value_180d)
     plans = compare_plans(recon, elast.elasticity, n_weeks, value_180d)
@@ -82,7 +87,7 @@ def run(skip_generate: bool = False, use_ai: bool = True) -> dict:
     for name, df in dict(reconciliation=recon, experiment_results=experiments, method_scores=scores,
                          budget_recommendation=budget, budget_plan_comparison=plans,
                          elasticities=elast.reset_index(), markov_removal_effects=mk).items():
-        df.to_csv(C.OUTPUT_DIR / f"{name}.csv", index=False)
+        stable_csv(df, C.OUTPUT_DIR / f"{name}.csv")
         if name in ("reconciliation", "budget_recommendation", "budget_plan_comparison"):
             wh.load_df(f"mart_{name}", df)
 
@@ -99,6 +104,7 @@ def run(skip_generate: bool = False, use_ai: bool = True) -> dict:
         budget_lift_experiment_guided=float(plans.set_index("plan").loc["experiments_guided", "vs_current_pct"]),
         budget_lift_last_touch_guided=float(plans.set_index("plan").loc["last_touch_guided", "vs_current_pct"]),
     )
+    headline = {k: round(v, 4) if isinstance(v, float) else v for k, v in headline.items()}
     (C.OUTPUT_DIR / "headline_metrics.json").write_text(json.dumps(headline, indent=2))
 
     print("[8/9] Tableau extracts + charts")

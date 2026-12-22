@@ -11,3 +11,4 @@ jobs:
       - run: pip install -r requirements.txt
       - run: python -m pytest -q
       - run: python -m spendiq.pipeline --no-ai
+      - run: python -m spendiq.robustness --seeds 2   # smoke test of the Monte Carlo study

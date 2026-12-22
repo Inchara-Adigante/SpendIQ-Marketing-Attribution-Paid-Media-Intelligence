@@ -1,0 +1,11 @@
+channel,method,n_seeds,bias,mape,over_credit_x,over_credit_x_sd,coverage,mean_ci_width,power,mean_variance_reduction
+Google Ads,geo_holdout,50,0.005414,0.066984,1.005414,0.090632,0.94,518.90288,1.0,
+Google Ads,last_touch,50,2.006337,2.006337,3.006337,0.08421,,,,
+Meta,last_touch,50,0.524927,0.524927,1.524927,0.067151,,,,
+Meta,user_holdout_cuped,50,-0.028425,0.150899,0.971575,0.198826,0.88,521.142729,1.0,0.058491
+Meta,user_holdout_unadjusted,50,-0.030478,0.147397,0.969522,0.193192,0.9,537.082469,1.0,
+Programmatic,geo_holdout,50,-0.03215,0.196487,0.96785,0.247525,0.98,598.902498,0.84,
+Programmatic,last_touch,50,1.121394,1.121394,2.121394,0.103442,,,,
+TikTok,last_touch,50,-0.494773,0.494773,0.505227,0.028742,,,,
+TikTok,user_holdout_cuped,50,-0.012225,0.114389,0.987775,0.13968,0.98,429.211596,1.0,0.052905
+TikTok,user_holdout_unadjusted,50,-0.01443,0.126262,0.98557,0.151837,0.94,441.033004,1.0,

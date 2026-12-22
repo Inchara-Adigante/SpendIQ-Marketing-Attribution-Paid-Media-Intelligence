@@ -1,18 +1,18 @@
 {
-  "total_spend": 420939.16000000003,
+  "total_spend": 420939.16,
   "new_customers": 6786,
   "touchpoints": 529063,
-  "blended_cac": 62.030527556734455,
-  "incremental_cac": 132.48526910375034,
+  "blended_cac": 62.0305,
+  "incremental_cac": 136.0998,
   "experiments_truth_in_ci": "4/4",
-  "experiment_volume_mape": 0.1414295983786794,
-  "best_mta_volume_mape": 1.0156292446509325,
+  "experiment_volume_mape": 0.1188,
+  "best_mta_volume_mape": 1.0156,
   "lt_overcredit_x": {
-    "TikTok": 0.6,
-    "Meta": 1.39,
     "Google Ads": 2.89,
-    "Programmatic": 3.14
+    "Meta": 1.54,
+    "Programmatic": 3.14,
+    "TikTok": 0.6
   },
-  "budget_lift_experiment_guided": 0.01451595838021369,
-  "budget_lift_last_touch_guided": -0.0035423219948492735
+  "budget_lift_experiment_guided": 0.0162,
+  "budget_lift_last_touch_guided": -0.0035
 }

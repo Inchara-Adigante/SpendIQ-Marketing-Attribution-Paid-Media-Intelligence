@@ -128,3 +128,94 @@ def test_optimizer_keeps_budget_flat_and_respects_guardrails():
     assert (out.spend_change_pct.abs() <= 0.3 + 1e-6).all()
     assert out.attrs["incremental_revenue_lift"] > 0
     assert out.set_index("channel").loc["A", "spend_change_pct"] > 0  # best channel gets more
+
+
+# ----------------------------------------------------------------------------- data quality
+@pytest.fixture(scope="module")
+def small_tables():
+    return generate(n_users=20_000, seed=2)
+
+
+def _dq(tables):
+    from spendiq.data_quality import run_checks
+
+    w = Warehouse("duckdb", duckdb_path=":memory:")
+    w.load_tables(tables)
+    w.run_file(C.SQL_DIR / "01_staging.sql")
+    dq = run_checks(w, fail_on_error=False).set_index("check_name")
+    w.close()
+    return dq
+
+
+def test_data_quality_passes_on_clean_data(small_tables):
+    dq = _dq(small_tables)
+    assert (dq.status == "pass").all(), dq[dq.status != "pass"]
+
+
+def test_data_quality_catches_planted_defects(small_tables):
+    t = {k: v.copy() for k, v in small_tables.items()}
+    t["conversions"] = pd.concat([t["conversions"], t["conversions"].head(3)])      # 3 duplicate conversions
+    t["ad_spend_daily"].loc[t["ad_spend_daily"].index[:2], "clicks"] = 10**9          # clicks > impressions
+    geo = t["geo_experiment_daily"]
+    leak = (geo.group == "holdout") & (geo.period == "test")
+    geo.loc[geo.index[leak][:5], "channel_spend"] = 100.0                             # holdout geo not dark
+    dq = _dq(t)
+    assert dq.loc["unique_conversion_id", "failed_rows"] == 3
+    assert dq.loc["clicks_not_above_impressions", "failed_rows"] == 2
+    assert dq.loc["holdout_geos_dark_in_test", "failed_rows"] == 5
+    assert (dq.loc[["unique_conversion_id", "clicks_not_above_impressions"], "status"] == "fail").all()
+
+
+def test_pipeline_gate_raises_on_error(small_tables):
+    from spendiq.data_quality import DataQualityError, run_checks
+
+    t = {k: v.copy() for k, v in small_tables.items()}
+    t["touchpoints"].loc[t["touchpoints"].index[0], "campaign_id"] = "UNKNOWN"
+    w = Warehouse("duckdb", duckdb_path=":memory:")
+    w.load_tables(t)
+    w.run_file(C.SQL_DIR / "01_staging.sql")
+    with pytest.raises(DataQualityError, match="touchpoint_campaign_exists"):
+        run_checks(w)
+    w.close()
+
+
+# ----------------------------------------------------------------------------- CUPED
+def test_cuped_is_unbiased_and_reduces_variance():
+    from spendiq.experiments import cuped_lift
+
+    rng = np.random.default_rng(5)
+    n = 200_000
+    x = rng.poisson(3.0, n).astype(float)                     # pre-period covariate
+    arm = np.where(rng.random(n) < 0.5, "control", "test")
+    # strong covariate: conversion probability rises steeply with pre-period sessions
+    p = np.clip(0.06 * x, 0, 0.75) * np.where(arm == "test", 1.2, 1.0)  # true lift = 20%
+    y = (rng.random(n) < p).astype(int)
+    r = cuped_lift(pd.DataFrame(dict(arm=arm, converted=y, pre_period_sessions=x)))
+    assert r["cuped_lift_ci_low"] < 0.20 < r["cuped_lift_ci_high"]
+    # variance reduction ~= corr(x, y)^2; here ~0.1, so require a clear gain
+    assert r["cuped_variance_reduction"] > 0.05
+
+
+def test_cuped_with_useless_covariate_changes_little():
+    from spendiq.experiments import cuped_lift
+
+    rng = np.random.default_rng(6)
+    n = 100_000
+    arm = np.where(rng.random(n) < 0.5, "control", "test")
+    y = (rng.random(n) < 0.04).astype(int)
+    r = cuped_lift(pd.DataFrame(dict(arm=arm, converted=y, pre_period_sessions=rng.poisson(3.0, n))))
+    assert abs(r["cuped_variance_reduction"]) < 0.01
+
+
+# ----------------------------------------------------------------------------- robustness
+def test_robustness_summary_metrics():
+    from spendiq.robustness import summarize
+
+    runs = pd.DataFrame(dict(
+        seed=[1, 2, 3, 4], channel="A", method="geo_holdout", truth=100.0,
+        estimate=[90.0, 110.0, 100.0, 140.0], ci_low=[80.0, 95.0, 90.0, 120.0],
+        ci_high=[120.0, 125.0, 110.0, 160.0], p_value=[0.01, 0.01, 0.2, 0.01], variance_reduction=np.nan,
+    ))
+    s = summarize(runs).iloc[0]
+    assert np.isclose(s.bias, 0.10) and np.isclose(s.mape, 0.15)
+    assert np.isclose(s.coverage, 0.75) and np.isclose(s.power, 0.75)

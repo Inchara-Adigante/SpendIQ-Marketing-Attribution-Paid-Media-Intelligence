@@ -37,7 +37,8 @@ CREATE OR REPLACE TABLE orders (
     order_id VARCHAR, user_id VARCHAR, order_ts TIMESTAMP_NTZ, revenue FLOAT, order_number NUMBER
 );
 CREATE OR REPLACE TABLE lift_study_users (
-    study_id VARCHAR, channel VARCHAR, user_id VARCHAR, arm VARCHAR, converted NUMBER, revenue FLOAT
+    study_id VARCHAR, channel VARCHAR, user_id VARCHAR, arm VARCHAR, converted NUMBER, revenue FLOAT,
+    pre_period_sessions NUMBER   -- CUPED covariate (sessions in the 90 days before the study)
 );
 CREATE OR REPLACE TABLE geo_experiment_daily (
     experiment_id VARCHAR, channel VARCHAR, geo_id NUMBER, date DATE, "GROUP" VARCHAR, period VARCHAR,

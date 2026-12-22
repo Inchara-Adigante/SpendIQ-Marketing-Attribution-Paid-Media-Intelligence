@@ -28,6 +28,45 @@ Z_A = stats.norm.ppf(1 - ALPHA / 2)
 Z_B = stats.norm.ppf(POWER)
 
 
+# --------------------------------------------------------------------------- CUPED
+def cuped_adjust(y: np.ndarray, x: np.ndarray) -> tuple[np.ndarray, float]:
+    """CUPED (Deng et al., 2013): y_adj = y - theta * (x - mean(x)), theta = cov(x, y) / var(x).
+
+    x must be a pre-period covariate unaffected by treatment. The adjustment removes the
+    part of y's variance that x predicts, so the treatment effect estimate stays unbiased
+    while its standard error shrinks.
+    """
+    theta = np.cov(x, y, ddof=1)[0, 1] / np.var(x, ddof=1)
+    return y - theta * (x - x.mean()), float(theta)
+
+
+def cuped_lift(df: pd.DataFrame, covariate: str = "pre_period_sessions") -> dict:
+    """CUPED-adjusted conversion lift for one user-level study."""
+    y = df.converted.to_numpy(float)
+    x = df[covariate].to_numpy(float)
+    y_adj, theta = cuped_adjust(y, x)
+    is_t = (df.arm == "test").to_numpy()
+    yt, yc = y_adj[is_t], y_adj[~is_t]
+    p_c = y[~is_t].mean()                      # unadjusted control rate = lift denominator
+    diff = yt.mean() - yc.mean()
+    se = np.sqrt(yt.var(ddof=1) / len(yt) + yc.var(ddof=1) / len(yc))
+    se_raw = np.sqrt(y[is_t].var(ddof=1) / is_t.sum() + y[~is_t].var(ddof=1) / (~is_t).sum())
+    n_all = len(y)
+    return dict(
+        cuped_theta=theta,
+        cuped_relative_lift=diff / p_c,
+        cuped_lift_ci_low=(diff - Z_A * se) / p_c,
+        cuped_lift_ci_high=(diff + Z_A * se) / p_c,
+        cuped_p_value=2 * stats.norm.sf(abs(diff / se)),
+        cuped_incremental_conversions=diff * n_all,
+        cuped_incremental_ci_low=(diff - Z_A * se) * n_all,
+        cuped_incremental_ci_high=(diff + Z_A * se) * n_all,
+        cuped_variance_reduction=1 - (se / se_raw) ** 2,
+        cuped_mde_relative=(Z_A + Z_B) * se / p_c,
+        unadjusted_mde_relative=(Z_A + Z_B) * se_raw / p_c,  # same formula, for a like-for-like comparison
+    )
+
+
 # --------------------------------------------------------------------------- user-level lift
 def analyze_lift_study(df: pd.DataFrame, total_conversions: int | None = None) -> dict:
     """df: one study's rows with columns arm (test|control), converted (0/1), revenue."""
@@ -135,11 +174,29 @@ def analyze_geo_experiment(df: pd.DataFrame, n_perm: int = 10_000, n_boot: int =
 
 
 # --------------------------------------------------------------------------- orchestration
-def run_all(lift_users: pd.DataFrame, geo_daily: pd.DataFrame, total_conversions: int) -> pd.DataFrame:
-    """Run every experiment and express each as incremental conversions for the full H1 period."""
+def run_all(lift_users: pd.DataFrame, geo_daily: pd.DataFrame, total_conversions: int,
+            use_cuped: bool = True) -> pd.DataFrame:
+    """Run every experiment and express each as incremental conversions for the full H1 period.
+
+    With use_cuped (and a pre-period covariate present), user-level studies report the
+    CUPED estimate as the primary result; the unadjusted estimate is kept in raw_* columns.
+    """
     rows = []
     for (study, channel), d in lift_users.groupby(["study_id", "channel"]):
         r = analyze_lift_study(d)
+        if use_cuped and "pre_period_sessions" in d:
+            cu = cuped_lift(d)
+            r.update({f"raw_{k}": r[k] for k in ("relative_lift", "lift_ci_low", "lift_ci_high", "p_value",
+                                                  "incremental_conversions", "incremental_ci_low",
+                                                  "incremental_ci_high")})
+            r.update(cu)
+            r["raw_mde_relative"] = cu["unadjusted_mde_relative"]
+            r.update(relative_lift=cu["cuped_relative_lift"], lift_ci_low=cu["cuped_lift_ci_low"],
+                     lift_ci_high=cu["cuped_lift_ci_high"], p_value=cu["cuped_p_value"],
+                     incremental_conversions=cu["cuped_incremental_conversions"],
+                     incremental_ci_low=cu["cuped_incremental_ci_low"],
+                     incremental_ci_high=cu["cuped_incremental_ci_high"], mde_relative=cu["cuped_mde_relative"],
+                     design="user_level_holdout_cuped")
         rows.append(dict(experiment_id=study, channel=channel, **r))
     for (exp, channel), d in geo_daily.groupby(["experiment_id", "channel"]):
         r = analyze_geo_experiment(d)

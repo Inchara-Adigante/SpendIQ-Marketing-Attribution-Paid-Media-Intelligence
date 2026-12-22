@@ -199,6 +199,11 @@ def generate(n_users: int = C.N_USERS, seed: int = C.SEED) -> dict[str, pd.DataF
     truth["true_incremental_revenue"] = truth.true_incremental_conversions * aov
 
     # ---------------- experiment 1: user-level conversion lift studies ----------------
+    # Pre-period covariate for CUPED: site sessions in the 90 days before the study.
+    # Driven by latent intent, unaffected by treatment. Drawn from a separate RNG stream
+    # so adding it leaves every other simulated value unchanged.
+    rng_cov = np.random.default_rng(seed + 1000)
+    pre_sessions = rng_cov.poisson(C.PRE_SESSIONS_BASE * np.exp(C.PRE_SESSIONS_INTENT_COEF * intent))
     ls_rows = []
     for ch in C.LIFT_STUDY_CHANNELS:
         exposed = np.where(counts[:, chan_of == ch].sum(1) > 0)[0]
@@ -210,6 +215,7 @@ def generate(n_users: int = C.N_USERS, seed: int = C.SEED) -> dict[str, pd.DataF
             study_id=f"LIFT_{ch.upper()}_H1", channel=ch,
             user_id=[f"U{u:07d}" for u in exposed],
             arm=np.where(ctrl, "control", "test"), converted=conv.astype(int), revenue=rev,
+            pre_period_sessions=pre_sessions[exposed],
         )))
     lift_users = pd.concat(ls_rows, ignore_index=True)
 

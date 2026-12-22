@@ -62,6 +62,8 @@ NAVIGATIONAL_BRAND_SEARCH_RATE = 0.30
 # Experiment design
 LIFT_STUDY_CHANNELS = ["Meta", "TikTok"]          # user-level randomized holdouts (platform conversion-lift style)
 GEO_TEST_CHANNELS = ["Google Ads", "Programmatic"]  # matched-market geo holdouts
+PRE_SESSIONS_BASE = 1.5          # CUPED covariate: pre-period sessions ~ Poisson(base * e^(coef * intent))
+PRE_SESSIONS_INTENT_COEF = 0.9
 LIFT_STUDY_CONTROL_SHARE = 0.30   # sized with experiments.required_sample_per_arm
 N_GEOS = 120                      # split into two disjoint pools, one per geo test
 GEO_PRE_START, GEO_PRE_END = "2026-03-02", "2026-04-26"
